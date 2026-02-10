@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>RSK Monitor - Pro</title>
+    <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
+    <style>
+        :root { --blue: #007aff; --red: #ff3b30; --green: #34c759; --gray: #8e8e93; }
+        body { font-family: -apple-system, sans-serif; background: #f2f2f7; margin: 0; padding: 10px; display: flex; justify-content: center; }
+        .container { background: white; padding: 20px; border-radius: 25px; width: 100%; max-width: 460px; box-shadow: 0 10px 25px rgba(0,0,0,0.1); text-align: center; }
+        .hidden { display: none !important; }
+        
+        input { width: 100%; padding: 15px; margin: 10px 0; border: 2px solid #ddd; border-radius: 12px; font-size: 16px; outline: none; box-sizing: border-box; }
+        #appSearch { border: 2px solid var(--blue); background: #f0f7ff; position: sticky; top: 0; z-index: 10; }
+        
+        .btn { background: var(--blue); color: white; border: none; padding: 16px; border-radius: 14px; width: 100%; font-weight: bold; font-size: 16px; cursor: pointer; }
+        
+        .app-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; max-height: 380px; overflow-y: auto; margin: 10px 0; padding: 10px; background: #fafafa; border-radius: 15px; border: 1px solid #eee; }
+        .app-chip { padding: 14px 5px; background: white; border: 2px solid #ddd; border-radius: 12px; font-size: 13px; font-weight: bold; cursor: pointer; text-align: center; transition: 0.2s; }
+        .app-chip.selected { background: var(--blue) !important; color: white !important; border-color: var(--blue) !important; }
+
+        .row { display: flex; justify-content: space-between; align-items: center; padding: 15px; border-radius: 16px; margin-bottom: 8px; border: 1px solid rgba(0,0,0,0.05); }
+        .name-zone { flex-grow: 1; cursor: pointer; text-align: left; }
+        
+        .active { background: #e8f5e9; border-left: 10px solid var(--green); } 
+        .working { background: #e3f2fd; border-left: 10px solid var(--blue); } 
+        .warning { background: #ffebee; border-left: 10px solid var(--red); animation: shake 0.4s; }
+        
+        .kick-btn { background: var(--red); color: white; border: none; border-radius: 50%; width: 32px; height: 32px; font-weight: bold; cursor: pointer; margin-left: 10px; }
+        
+        @keyframes shake { 0%, 100% { transform: translateX(0); } 25% { transform: translateX(4px); } 75% { transform: translateX(-4px); } }
+        #qrcode { display: flex; justify-content: center; margin: 15px; }
+    </style>
+</head>
+<body>
+<div class="container">
+    <div id="loginSection">
+        <h2>RSK Monitor</h2>
+        <button class="btn" onclick="createNewLobby()" style="background:#5856d6">LOBBY STARTEN</button>
+    </div>
+
+    <div id="studentApp" class="hidden">
+        <h3 id="statusBadge">Kürzel & Apps eingeben</h3>
+        <input type="text" id="studentName" placeholder="Dein Kürzel">
+        <input type="text" id="appSearch" placeholder="🔍 Apps suchen & wählen..." oninput="filterApps()">
+        <div class="app-grid" id="appGrid"></div>
+        <button class="btn" style="background:var(--red); margin-top:10px;" onclick="location.reload()">ABMELDEN</button>
+    </div>
+
+    <div id="teacherApp" class="hidden">
+        <div id="counter" style="background:#eee; padding:10px; border-radius:10px; margin-bottom:10px; font-weight:bold;">Schüler online: 0</div>
+        <div id="studentList"></div>
+        <div id="qrcode"></div>
+        <button class="btn" style="background:var(--gray);" onclick="location.reload()">BEENDEN</button>
+    </div>
+</div>
+
+<script>
+    let topic, students = {}, selectedApps = [];
+    const appsList = [
+        "Mebis", "ByCS", "Schulmanager", "BayernCloud", "Infomentor", "Anton", "Kahoot", "Quizlet", 
+        "LearningApps", "Schlaukopf", "Sofatutor", "StudySmarter", "Duolingo", "Babbel", "Eduki", "Itslearning",
+        "Mathegym", "Bettermarks", "GeoGebra", "Phyphox", "Taschenrechner", "Leifi Physik", "Scratch", "SimpleShow",
+        "Word", "Excel", "PowerPoint", "OneNote", "Teams", "Pages", "Keynote", "Numbers", "Canva", 
+        "Google Docs", "Google Drive", "Google Classroom", "Wikipedia", "Google Suche", "DeepL", "YouTube Kids", 
+        "Padlet", "TaskCards", "Safari", "GoodNotes", "Notability", "Procreate", "Book Creator", "GarageBand", "iMovie", "Sketchbook"
+    ];
+
+    function renderAppGrid() {
+        const grid = document.getElementById('appGrid'); grid.innerHTML = "";
+        appsList.sort().forEach(app => {
+            const div = document.createElement('div'); div.className = 'app-chip'; div.innerText = app;
+            div.onclick = function() {
+                this.classList.toggle('selected');
+                selectedApps = Array.from(document.querySelectorAll('.app-chip.selected')).map(c => c.innerText);
+                sendData();
+            };
+            grid.appendChild(div);
+        });
+    }
+
+    function createNewLobby() {
+        topic = "RSK-" + Math.random().toString(36).substring(2, 8).toUpperCase();
+        document.getElementById('loginSection').classList.add('hidden');
+        document.getElementById('teacherApp').classList.remove('hidden');
+        new QRCode(document.getElementById("qrcode"), { text: window.location.href + "?l=" + topic, width: 140, height: 140 });
+        const es = new EventSource(`https://ntfy.sh/${topic}/sse`);
+        es.onmessage = (e) => {
+            const d = JSON.parse(e.data); const m = JSON.parse(d.message);
+            if (m.i === 'KICK') { if(document.getElementById('studentName')?.value === m.n) location.reload(); delete students[m.n]; }
+            else if (m.i === 'RESET_OK') { if(students[m.n]) students[m.n].warning = false; }
+            else { 
+                let status = m.i;
+                if (students[m.n] && students[m.n].warning && m.i !== 'GRUEN') status = 'ROT';
+                students[m.n] = { a: m.a, t: Date.now(), i: status, warning: (status === 'ROT') }; 
+            }
+            updateUI();
+        };
+        setInterval(updateUI, 2000);
+    }
+
+    const urlParams = new URLSearchParams(window.location.search);
+    if (urlParams.get('l')) {
+        topic = urlParams.get('l');
+        document.getElementById('loginSection').classList.add('hidden');
+        document.getElementById('studentApp').classList.remove('hidden');
+        renderAppGrid();
+        setInterval(sendData, 3000);
+    }
+
+    function sendData() {
+        const n = document.getElementById('studentName').value.trim();
+        if (topic && n) {
+            const isVisible = document.visibilityState === 'visible';
+            const payload = JSON.stringify({ 
+                n, 
+                a: selectedApps.join(", ") || "Keine", 
+                i: isVisible ? 'GRUEN' : (selectedApps.length > 0 ? 'BLAU' : 'ROT')
+            });
+            fetch(`https://ntfy.sh/${topic}`, { method: 'POST', body: payload });
+        }
+    }
+
+    function updateUI() {
+        const list = document.getElementById('studentList');
+        if (!list) return;
+        const keys = Object.keys(students);
+        document.getElementById('counter').innerText = "Schüler online: " + keys.length;
+        list.innerHTML = "";
+        keys.forEach(n => {
+            const s = students[n];
+            const diff = (Date.now() - s.t) / 1000;
+            let c = "active", txt = "Im Monitor";
+
+            if (s.i === 'ROT' || s.warning || diff > 10) { 
+                c = "warning"; txt = "war kurz weg"; 
+                s.warning = true;
+            } else if (s.i === 'BLAU') { 
+                c = "working"; txt = "Arbeitet in: " + s.a; 
+            }
+            
+            const div = document.createElement('div');
+            div.className = "row " + c;
+            div.innerHTML = `<div class="name-zone" onclick="resetStatus('${n}')"><b>${n}</b><br><small>${txt}</small></div>
+                             <button class="kick-btn" onclick="kick('${n}')">×</button>`;
+            list.appendChild(div);
+        });
+    }
+
+    function resetStatus(name) { 
+        if(students[name]) { 
+            students[name].warning = false; 
+            fetch(`https://ntfy.sh/${topic}`, { method: 'POST', body: JSON.stringify({ n: name, i: 'RESET_OK' }) });
+            updateUI(); 
+        } 
+    }
+    
+    function kick(name) { fetch(`https://ntfy.sh/${topic}`, { method: 'POST', body: JSON.stringify({ n: name, i: 'KICK' }) }); }
+
+    function filterApps() {
+        const q = document.getElementById('appSearch').value.toLowerCase();
+        document.querySelectorAll('.app-chip').forEach(chip => {
+            chip.style.display = chip.innerText.toLowerCase().includes(q) ? "block" : "none";
+        });
+    }
+</script>
+</body>
+</html>
